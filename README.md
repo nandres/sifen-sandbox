@@ -12,6 +12,7 @@ Para probar contra el ambiente oficial hace falta tramitar la habilitación en M
 ## Qué hace
 
 - **Atiende los 6 servicios** en las mismas rutas que SIFEN, así que alcanza con cambiar el host.
+- **Publica un WSDL por servicio**, para generar el cliente en Java, .NET o Python en vez de armar el sobre a mano.
 - **Valida de verdad:** XSD oficiales, firma XMLDSig, CDC, RUC, fechas, duplicados, hash del QR y **los cálculos de ítems, IVA y totales**.
 - **Trae ejemplos firmados listos para enviar**, para verlo funcionar antes de tener tu propia firma.
 - **Responde con los códigos del Manual Técnico y las Notas Técnicas**, en el formato de las respuestas reales, y explica el rechazo.
@@ -94,6 +95,18 @@ Cambiá `https://sifen-test.set.gov.py` por `http://127.0.0.1:3900`.
 | `siConsRUC` | `/de/ws/consultas/consulta-ruc.wsdl` |
 | `siRecepEvento` | `/de/ws/eventos/evento.wsdl` |
 
+### WSDL
+
+Cada ruta devuelve su WSDL por `GET` (con `?wsdl` o sin él): SOAP 1.2, estilo documento, con los elementos de pedido y respuesta importados de los mismos XSD oficiales que usa el simulador, que también se sirven en `/__sandbox/xsd/`. La dirección del servicio sale del host con que lo pediste.
+
+```bash
+wsimport -keep -p py.sifen http://127.0.0.1:3900/de/ws/consultas/consulta-ruc.wsdl?wsdl   # Java (JAX-WS)
+dotnet-svcutil http://127.0.0.1:3900/de/ws/consultas/consulta-ruc.wsdl?wsdl               # .NET
+python -m zeep http://127.0.0.1:3900/de/ws/consultas/consulta-ruc.wsdl?wsdl               # Python
+```
+
+Es un WSDL escrito para el simulador, no una copia del de SIFEN: nombres de operación y de puerto pueden diferir de los oficiales, así que en producción generá el cliente con el WSDL de la DNIT. Los seis pasan la validación contra el esquema WSDL 1.1 del W3C; todavía no se probaron con esas herramientas.
+
 Tu documento tiene que estar firmado, pero sirve cualquier certificado, incluso uno autofirmado. El QR debe apuntar a la consulta de pruebas y calcularse con un CSC genérico de la Guía de Pruebas de la DNIT: `0001` con `ABCD0000000000000000000000000000`, o `0002` con `EFGH0000000000000000000000000000`.
 
 Si tu cliente exige HTTPS con certificado, como SIFEN, pasale un certificado de servidor:
@@ -138,6 +151,7 @@ curl -X POST http://127.0.0.1:3900/__sandbox/ruc \
 | `GET /requests` | Historial de pedidos, con las reglas que aplicaron |
 | `GET /documents` | Documentos aprobados |
 | `GET /samples`, `GET /samples/{nombre}` | Listar los ejemplos o pedir uno listo para enviar |
+| `GET /xsd/{archivo}` | Los XSD oficiales que importa el WSDL |
 | `GET /blocks` | RUC bloqueados y el motivo |
 | `GET`, `POST /faults` | Ver o programar fallas |
 | `POST /clock` | Fijar la hora, o volver a la real con `{"now":null}` |
@@ -217,7 +231,7 @@ Donde los documentos se contradicen, se eligió así (más en [docs/NOTAS-TECNIC
 - **Montos no cubiertos:** ISC, descuento global contra el porcentaje de la operación (`1860`, `1862`) y el total de autofacturas.
 - **Servicios:** falta la consulta masiva de RUC de la NT 11.
 - **Eventos:** solo la cancelación. Los demás responden HTTP 501 en vez de aprobarse sin simularlos.
-- **WSDL:** no se publica. Sirve para clientes que arman el sobre SOAP directamente.
+- **WSDL:** es propio del simulador, no el oficial de SIFEN.
 - **Persistencia:** todo vive en memoria y se pierde al reiniciar.
 - **KuDE y contingencia:** no están. El manual todavía da la contingencia como futura.
 

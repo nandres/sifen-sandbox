@@ -1,4 +1,7 @@
+import { existsSync, readFileSync } from "node:fs";
 import type { IncomingMessage, RequestListener, ServerResponse } from "node:http";
+import { join } from "node:path";
+import type { TLSSocket } from "node:tls";
 
 import { RULES, hit } from "./rules.js";
 import { SAMPLE_NOTICE, SCENARIOS, SampleGenerator } from "./sample.js";
@@ -13,6 +16,7 @@ import {
 import { SOAP12, contentTypeFor, parseEnvelope, soapFault, soapResponse } from "./soap.js";
 import { Store, type Fault, type FaultKind, type RucState } from "./store.js";
 import { MalformedXmlError } from "./xml.js";
+import { XSD_ROUTE, buildWsdl, isSchemaFileName } from "./wsdl.js";
 import { SchemaSet } from "./xsd.js";
 
 export interface SandboxOptions {
@@ -262,8 +266,19 @@ export function createSandbox(options: SandboxOptions): Sandbox {
 
   const listener: RequestListener = (request, response) => {
     const path = new URL(request.url ?? "/", "http://sandbox").pathname.replace(/\.wsd$/, ".wsdl");
+    const reading = request.method === "GET" || request.method === "HEAD";
 
     const work = async (): Promise<void> => {
+      if (reading && path.startsWith(`${CONTROL}${XSD_ROUTE}`)) {
+        const name = path.slice(CONTROL.length + XSD_ROUTE.length);
+        const file = join(options.xsdDirectory, name);
+        if (!isSchemaFileName(name) || !existsSync(file)) {
+          sendJson(response, 404, { error: `No existe el esquema ${name}` });
+          return;
+        }
+        send(response, 200, "application/xml; charset=utf-8", readFileSync(file, "utf8"));
+        return;
+      }
       if (path === CONTROL || path.startsWith(`${CONTROL}/`)) {
         await handleControl(path.slice(CONTROL.length) || "/health", request, response);
         return;
@@ -277,8 +292,14 @@ export function createSandbox(options: SandboxOptions): Sandbox {
         });
         return;
       }
+      if (reading) {
+        const encrypted = (request.socket as TLSSocket).encrypted === true;
+        const base = `${encrypted ? "https" : "http"}://${request.headers.host ?? "127.0.0.1"}`;
+        send(response, 200, "text/xml; charset=utf-8", buildWsdl(definition, path, base, CONTROL));
+        return;
+      }
       if (request.method !== "POST") {
-        sendJson(response, 405, { error: "Este simulador recibe sobres SOAP por POST y todavía no publica el WSDL" });
+        sendJson(response, 405, { error: "Los servicios reciben sobres SOAP por POST; el WSDL se pide por GET" });
         return;
       }
       await handleService(definition, request, response);
