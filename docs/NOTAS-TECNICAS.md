@@ -1,6 +1,6 @@
 # Notas Técnicas y guías de la DNIT
 
-Qué documentos oficiales se revisaron y cómo afectan al simulador. Revisión del 5 de noviembre de 2026, sobre el [portal de la DNIT](https://www.dnit.gov.py/web/e-kuatia/documentacion-tecnica), que publicaba las notas de la 001 a la 027.
+Qué documentos oficiales se revisaron y cómo afectan al simulador. Revisión del 5 de noviembre de 2026, sobre el [portal de la DNIT](https://www.dnit.gov.py/web/e-kuatia/documentacion-tecnica), que publicaba las notas de la 001 a la 027. El 7 de diciembre de 2026 se volvieron a leer el Manual y las NT 10 y 23 para los documentos asociados y la inutilización: los tres archivos tenían el mismo SHA-256.
 
 La DNIT puede reemplazar un archivo sin cambiarle el nombre, así que se anota el inicio del SHA-256 de cada PDF revisado.
 
@@ -27,24 +27,24 @@ La fecha es la de puesta en producción cuando la nota la declara; en las anteri
 | 7 | 01/02/2022 | Campos del grupo B | No afecta | Formato en el XSD. | `ad25333d61ec` |
 | 8 | 21/09/2021 | Campos de póliza y totales | No afecta | Formato en el XSD. | `2b1c2f0b25e9` |
 | 9 | 09/09/2021 | Campos de ítems | No afecta | Formato en el XSD. | `bc6a85c1e77e` |
-| 10 | 04/02/2022 | URL del QR, CSC vencido, receptor, documentos asociados | Parcial | URL sin `www`, `2501` por CSC y `1300` aplicadas. Documentos asociados no simulados. | `d261165c512c` |
+| 10 | 04/02/2022 | URL del QR, CSC vencido, receptor, documentos asociados | Parcial | URL sin `www`, `2501` por CSC, `1300`, `2439` y `2441` aplicadas. Sin `2440`: los asociados impresos se validan solo en parte. | `d261165c512c` |
 | 11 | 20/10/2022 | Servicio de consulta masiva de RUC | No simulada | El servicio no existe en el simulador. | `6abf95164f4e` |
 | 12 | 21/02/2023 | Agrega `1213` | Aplicada |  | `3f9243e48a0a` |
 | 13 | 17/06/2023 | Cálculos de IVA y base exenta | Aplicada | `1910`, `1911`, `1921`, `2353`, `2357` y `2359` con las fórmulas de la nota. | `5e9e85ec22f1` |
-| 14 | 08/08/2023 | Evento de nominación | No simulada | Solo se simula la cancelación. | `5320a52a9152` |
+| 14 | 08/08/2023 | Evento de nominación | No simulada | Solo se simulan la cancelación y la inutilización. | `5320a52a9152` |
 | 15 | 21/09/2023 | Agrega `2442` | No simulada | Depende del evento de nominación. | `d41ae8e7d1fd` |
 | 16 | 22/09/2023 | Firma, certificados y TLS | Parcial | `0120`, `0140`, `0141` y `2450` aplicadas. Sin cadena de confianza, LCR ni revocación. | `6406e5e6cd4f` |
 | 17 | 25/08/2023 | Mensajes de `1326` y `1329` | No simulada | No se validan catálogos de geografía. | `21112d7c0a1a` |
 | 18 | 08/01/2024 | Obligaciones afectadas (RG90) y evento de transporte | No simulada |  | `96079a30c8c1` |
-| 19 | 31/01/2024 | Eventos del receptor | No simulada | Solo se simula la cancelación. | `c3fcd3bd96d0` |
+| 19 | 31/01/2024 | Eventos del receptor | No simulada | Solo se simulan la cancelación y la inutilización. | `c3fcd3bd96d0` |
 | 20 | 31/01/2024 | Operaciones con el Estado; agrega `1332` | No simulada | Requiere la base real de organismos del Estado. | `0d877d1fb16a` |
 | 21 | 01/01/2024 | `1321`: innominado hasta 35 millones | Aplicada | Según la fecha de proceso. | `1e716577d874` |
 | 22 | 09/02/2024 | Agrega `1222` | No simulada |  | `269840094089` |
-| 23 | 27/09/2024 | Receptor y documentos asociados | Parcial | `1314`, `1331`, `1333`, `1334` y `1335` aplicadas. Documentos asociados no simulados. | `9cb063673358` |
+| 23 | 27/09/2024 | Receptor y documentos asociados | Aplicada | `1314`, `1331`, `1333`, `1334`, `1335`, `2400`, `2439` (con el RUC fusionado), `2443` y `2444`. Los campos nuevos, en el XSD. | `9cb063673358` |
 | 24 | 01/01/2025 | `1321`: innominado hasta 7 millones | Aplicada | Según la fecha de proceso. | `ccc2d1550e92` |
 | 25 | 28/04/2025 | Excluye `4004` | No afecta | `4004` nunca se simuló. | `3950e171f161` |
 | 26 | 16/06/2025 | Compras públicas; excluye `1400`, `1401`, `1800` y `1801` | No afecta | Esas reglas nunca se simularon. | `5ed252f14427` |
-| 27 | 09/03/2026 | Campos del evento de nominación | No simulada | Solo se simula la cancelación. | `3ff6fbbf9f54` |
+| 27 | 09/03/2026 | Campos del evento de nominación | No simulada | Solo se simulan la cancelación y la inutilización. | `3ff6fbbf9f54` |
 
 **Estados:** *Aplicada* está en el simulador. *Parcial* está en lo que el simulador cubre. *No afecta* no cambia nada de lo que simula. *No simulada* cambia algo que el simulador no implementa.
 

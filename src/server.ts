@@ -183,6 +183,9 @@ export function createSandbox(options: SandboxOptions): Sandbox {
       case "GET /blocks":
         sendJson(response, 200, [...store.blocks.values()].filter((block) => block.until > store.now()));
         return;
+      case "GET /inutilizaciones":
+        sendJson(response, 200, store.disabled);
+        return;
       case "GET /samples":
         sendJson(response, 200, SCENARIOS.map((scenario) => samples.describe(scenario)));
         return;

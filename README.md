@@ -13,7 +13,8 @@ Para probar contra el ambiente oficial hace falta tramitar la habilitación en M
 
 - **Atiende los 6 servicios** en las mismas rutas que SIFEN, así que alcanza con cambiar el host.
 - **Publica un WSDL por servicio**, para generar el cliente en Java, .NET o Python en vez de armar el sobre a mano.
-- **Valida de verdad:** XSD oficiales, firma XMLDSig, CDC, RUC, fechas, duplicados, hash del QR y **los cálculos de ítems, IVA y totales**.
+- **Valida de verdad:** XSD oficiales, firma XMLDSig, CDC, RUC, fechas, duplicados, hash del QR, **los cálculos de ítems, IVA y totales** y **la factura asociada de las notas de crédito**.
+- **Simula los eventos del emisor:** la cancelación y la inutilización de números, con sus plazos y rechazos.
 - **Trae ejemplos firmados listos para enviar**, para verlo funcionar antes de tener tu propia firma.
 - **Responde con los códigos del Manual Técnico y las Notas Técnicas**, en el formato de las respuestas reales, y explica el rechazo.
 - **Aplica las reglas de lotes de la DNIT:** un solo RUC y tipo por lote, bloqueo temporal del RUC por envíos duplicados y consulta hasta 48 horas.
@@ -66,9 +67,10 @@ ok    2501  QR calculado con otro CSC
 ok    2502  QR que apunta a la consulta de producción
 ok    1253  Dígito verificador del RUC equivocado
 ok    1050  Emisión en contingencia, todavía no habilitada
+ok    2403  Nota de crédito asociada a una factura que el SIFEN no aprobó
 ok    0300  Lote de 3 facturas correctas
 
-Los 8 ejemplos dieron el código esperado.
+Los 9 ejemplos dieron el código esperado.
 ```
 
 Con Docker, el mismo comando es `docker exec <contenedor> node dist/demo.js`.
@@ -122,7 +124,7 @@ SANDBOX_TLS_CERT=servidor.pem SANDBOX_TLS_KEY=servidor.key SANDBOX_TLS_CLIENT_CE
 | `SANDBOX_XSD_DIR` | `xsd` | Carpeta de los esquemas |
 | `SANDBOX_CSCS` | Los genéricos | Códigos de seguridad, como `0001:AAA,0002:BBB` |
 | `SANDBOX_LOT_DELAY_MS` | `2000` | Cuánto tarda un lote en procesarse |
-| `SANDBOX_CHECK_CERT_RUC` | `false` | Exigir que el certificado mencione el RUC del emisor (`0142`) |
+| `SANDBOX_CHECK_CERT_RUC` | `false` | Exigir que el certificado mencione el RUC del emisor (`0142`) o, al inutilizar, el del timbrado (`4069`) |
 | `SANDBOX_TLS_CERT`, `SANDBOX_TLS_KEY` | | Activan HTTPS |
 | `SANDBOX_TLS_CLIENT_CERT` | | `request` pide certificado de cliente, y acepta cualquiera |
 
@@ -150,6 +152,7 @@ curl -X POST http://127.0.0.1:3900/__sandbox/ruc \
 | `GET /rules` | Todas las reglas, con su fuente |
 | `GET /requests` | Historial de pedidos, con las reglas que aplicaron |
 | `GET /documents` | Documentos aprobados |
+| `GET /inutilizaciones` | Rangos de números inutilizados |
 | `GET /samples`, `GET /samples/{nombre}` | Listar los ejemplos o pedir uno listo para enviar |
 | `GET /xsd/{archivo}` | Los XSD oficiales que importa el WSDL |
 | `GET /blocks` | RUC bloqueados y el motivo |
@@ -183,17 +186,32 @@ En este orden, y se detiene en el primer rechazo:
 | Firma y certificado | `0140` `0120` `0141` `0142` |
 | CDC | `1003` `1000` |
 | Tipo de emisión y de documento | `1050` `1051` `1100` |
-| Duplicados | `1001` `1002` |
+| Duplicados y números inutilizados | `1001` `1002` `1109` |
 | Fechas | `1004` `1156` `1150` `1151` |
 | Emisor | `1253` `1250` `1252` `1264` |
 | Operación y receptor | `1216` `1213` `1300` `1335` `1314` `1334` `1331` `1333` `1321` |
 | Timbrado | `1103` `1101` `1104` |
+| Nota de crédito y de débito | `1450` `1451` `1452` |
 | Ítems: precio, descuento y total | `1850` `1851` `1859` `1852` `1861` `1853` `1857` `1858` |
 | Ítems: IVA | `1900` `1901` `1902` `1903` `1904` `1905` `1906` `1907` `1908` `1909` `1910` `1911` `1912` `1913` `1921` |
 | Totales | `2350` a `2377`, `2382` a `2388` |
+| Documento asociado | `2400` `2414` `2415` `2416` `2434` `2401` `2402` `2418` `2403` `2404` `2417` `2438` `2439` `2441` `2419` a `2423` `2443` `2444` |
 | Vigencia del certificado | `2450` |
 | QR | `2500` `2501` `2502` |
 | Aprobación | `0260`, o `1005` con observación si pasaron 72 horas desde la firma |
+
+Una nota de crédito se asocia a una factura que el simulador haya aprobado: tiene que ser del mismo emisor (o del RUC fusionado de la NT 23), para el mismo receptor, en la misma moneda y no estar cancelada. Las notas vigentes de una factura no pueden sumar más que ella (`2417`); una nota cancelada deja de contar.
+
+## Qué valida un evento
+
+Están los dos eventos del emisor. Los dos revisan primero la versión (`4000`) y la firma (`0140` `0141`).
+
+| Evento | Códigos |
+|---|---|
+| Cancelación | `4001` `4002` `4003` `4008` `4009` (48 horas para una factura) `4010` (168 horas para los demás) |
+| Inutilización | `4052` `4065` `4066` `4067` `4068` `4069` `4071` |
+
+La inutilización acepta hasta 1000 números, o uno solo con el mismo inicio y fin, y ninguno puede estar aprobado, aunque después se haya cancelado. Un documento con un número inutilizado da `1109`. `4052` y `4069` necesitan un timbrado cargado con `POST /__sandbox/timbrado`, y `4069` además `SANDBOX_CHECK_CERT_RUC=true`.
 
 ## Cómo se revisan los montos
 
@@ -224,13 +242,18 @@ Donde los documentos se contradicen, se eligió así (más en [docs/NOTAS-TECNIC
 | Valor inválido en el DE | `0100` en §12.2.3, `0160` en la guía de 2024 | `0160` |
 | Ruta de recepción | `recibe.wsd` en §7.10 | Se aceptan `.wsd` y `.wsdl` |
 | Campo del DE en `rEnviDe` | `xDe` en §9.1, `xDE` en el XSD | `xDE` |
+| CDC asociado no informado | `2416` en H002 y `2402` en H004 | `2402`; `2416` queda para la autofactura |
+| CDC en un asociado impreso | `2419` en H002c y `2418` en H004c | `2418`; `2419` queda para el timbrado (H005a) |
+| Cantidad a inutilizar | «Hasta 1000», pero la fórmula de `4067` es fin − inicio ≤ 1000 | Hasta 1000 números |
+| Inutilizar un solo número | `4068` pide un final «mayor que» el inicio; §11.1.1 manda inutilizar el número de un DE rechazado | Se acepta inicio = fin |
+| Motivo de la inutilización | 150 caracteres en §11.1.1, 500 en el XSD | Lo que admite el XSD |
 
 ## Qué no hace
 
-- **No valida:** cadena de confianza ni revocación del certificado, catálogos de geografía o actividades, documentos asociados, ni el resto de las reglas del §12.4.
+- **No valida:** cadena de confianza ni revocación del certificado, catálogos de geografía o actividades, ni el resto de las reglas del §12.4. De los documentos asociados impresos y las constancias revisa solo el tipo y los campos que no les corresponden, y no controla la factura de anticipo (`2437`).
 - **Montos no cubiertos:** ISC, descuento global contra el porcentaje de la operación (`1860`, `1862`) y el total de autofacturas.
 - **Servicios:** falta la consulta masiva de RUC de la NT 11.
-- **Eventos:** solo la cancelación. Los demás responden HTTP 501 en vez de aprobarse sin simularlos.
+- **Eventos:** solo la cancelación y la inutilización. Los del receptor y los demás responden HTTP 501 en vez de aprobarse sin simularlos. Faltan los rechazos que dependen de la base de la DNIT: el receptor que ya confirmó (`4004`), el certificado revocado (`4007`, `4070`), el firmador de la cancelación (`4006`) y el timbrado de la inutilización (`4051`, `4053`, `4054`, `4055`, `4060`). El plazo para inutilizar no tiene código de rechazo, así que tampoco se controla.
 - **WSDL:** es propio del simulador, no el oficial de SIFEN.
 - **Persistencia:** todo vive en memoria y se pierde al reiniciar.
 - **KuDE y contingencia:** no están. El manual todavía da la contingencia como futura.

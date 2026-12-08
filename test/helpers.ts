@@ -12,7 +12,7 @@ import {
   type DocumentOptions,
   type Identity,
 } from "../src/sample.js";
-import { createSandbox, type Sandbox } from "../src/server.js";
+import { createSandbox, type Sandbox, type SandboxOptions } from "../src/server.js";
 
 export { createIdentity, envelope, loteRequest, recibeRequest, signElement, type Identity };
 
@@ -28,6 +28,26 @@ export function buildCancelEvent(identity: Identity, cdc: string, signedAt = NOW
   const unsigned =
     `<rGesEve xmlns="${NS}"><rEve Id="1"><dFecFirma>${signedAt}</dFecFirma><dVerFor>150</dVerFor>` +
     `<gGroupTiEvt><rGeVeCan><Id>${cdc}</Id><mOtEve>Prueba de cancelacion</mOtEve></rGeVeCan></gGroupTiEvt></rEve></rGesEve>`;
+  return signElement(unsigned, "rEve", identity).signed;
+}
+
+export interface DisableOptions {
+  desde: number;
+  hasta: number;
+  tipo?: string;
+  timbrado?: string;
+  serie?: string;
+  signedAt?: string;
+}
+
+export function buildDisableEvent(identity: Identity, options: DisableOptions): string {
+  const numero = (value: number): string => String(value).padStart(7, "0");
+  const unsigned =
+    `<rGesEve xmlns="${NS}"><rEve Id="2"><dFecFirma>${options.signedAt ?? NOW}</dFecFirma><dVerFor>150</dVerFor>` +
+    `<gGroupTiEvt><rGeVeInu><dNumTim>${options.timbrado ?? "12345678"}</dNumTim><dEst>001</dEst><dPunExp>001</dPunExp>` +
+    `<dNumIn>${numero(options.desde)}</dNumIn><dNumFin>${numero(options.hasta)}</dNumFin><iTiDE>${options.tipo ?? "1"}</iTiDE>` +
+    `<mOtEve>Prueba de inutilizacion</mOtEve>${options.serie ? `<dSerieNum>${options.serie}</dSerieNum>` : ""}` +
+    `</rGeVeInu></gGroupTiEvt></rEve></rGesEve>`;
   return signElement(unsigned, "rEve", identity).signed;
 }
 
@@ -63,8 +83,8 @@ export interface Running {
   close: () => Promise<void>;
 }
 
-export async function start(lotDelayMs = 0): Promise<Running> {
-  const sandbox = createSandbox({ xsdDirectory: XSD_DIR, lotDelayMs });
+export async function start(lotDelayMs = 0, options: Partial<SandboxOptions> = {}): Promise<Running> {
+  const sandbox = createSandbox({ xsdDirectory: XSD_DIR, lotDelayMs, ...options });
   const server: Server = createServer(sandbox.listener);
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

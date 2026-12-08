@@ -2,7 +2,20 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { modulo11 } from "../src/identifiers.js";
 import { SchemaSet } from "../src/xsd.js";
-import { PATHS, XSD_DIR, buildDocument, createIdentity, envelope, field, recibeRequest, start, type Identity, type Running } from "./helpers.js";
+import {
+  PATHS,
+  XSD_DIR,
+  buildCancelEvent,
+  buildDocument,
+  createIdentity,
+  envelope,
+  eventoRequest,
+  field,
+  recibeRequest,
+  start,
+  type Identity,
+  type Running,
+} from "./helpers.js";
 
 let sandbox: Running;
 let identity: Identity;
@@ -370,7 +383,10 @@ describe("receptor y operación", () => {
   });
 
   it("1216 si informa tipo de transacción donde no corresponde (NT 6)", async () => {
-    const result = await send({ tipo: "5", descTipo: "Nota de crédito electrónica" });
+    const result = await send({
+      tipo: "5",
+      beforeSign: (xml) => xml.replace("<gOpeCom>", "<gOpeCom><iTipTra>1</iTipTra><dDesTipTra>Venta de mercadería</dDesTipTra>"),
+    });
     expect(result.code).toBe("1216");
   });
 
@@ -381,6 +397,158 @@ describe("receptor y operación", () => {
       beforeSign: (xml) => xml.replace("<cMoneOpe>PYG</cMoneOpe><dDesMoneOpe>Guarani</dDesMoneOpe>", "<cMoneOpe>USD</cMoneOpe><dDesMoneOpe>US Dollar</dDesMoneOpe>"),
     });
     expect(result.code).toBe("1213");
+  });
+});
+
+describe("nota de crédito y documento asociado", () => {
+  type Options = Parameters<typeof buildDocument>[1];
+  const invoice = async (options: Options = {}): Promise<string> => {
+    const result = await send(options);
+    expect(result.code).toBe("0260");
+    return result.cdc;
+  };
+  const note = (asociado: string | undefined, options: Options = {}) => send({ tipo: "5", ...(asociado ? { asociado } : {}), ...options });
+  const withGroups =
+    (...groups: string[]) =>
+    (xml: string): string =>
+      xml.replace("</DE>", `${groups.join("")}</DE>`);
+  const electronic = (cdc: string, extra = ""): string =>
+    `<gCamDEAsoc><iTipDocAso>1</iTipDocAso><dDesTipDocAso>Electrónico</dDesTipDocAso><dCdCDERef>${cdc}</dCdCDERef>${extra}</gCamDEAsoc>`;
+  const printed = (extra: string): string => `<gCamDEAsoc><iTipDocAso>2</iTipDocAso><dDesTipDocAso>Impreso</dDesTipDocAso>${extra}</gCamDEAsoc>`;
+
+  it("la nota de crédito de prueba cumple el XSD oficial", async () => {
+    const { xml } = buildDocument(identity, { tipo: "5", asociado: buildDocument(identity).cdc });
+    expect((await new SchemaSet(XSD_DIR).validate("siRecepDE_v150.xsd", xml)).errors).toEqual([]);
+  });
+
+  it("aprueba una nota de crédito asociada a una factura aprobada", async () => {
+    const cdc = await invoice();
+    const result = await note(cdc);
+    expect(result.code).toBe("0260");
+    expect(result.cdc.slice(0, 2)).toBe("05");
+    expect(sandbox.sandbox.store.documents.get(result.cdc)?.asociados).toEqual([cdc]);
+  });
+
+  it("1450 si una nota de crédito no trae su grupo", async () => {
+    const cdc = await invoice();
+    expect((await note(cdc, { beforeSign: (xml) => xml.replace(/<gCamNCDE>.*<\/gCamNCDE>/, "") })).code).toBe("1450");
+  });
+
+  it("1451 si una factura trae el grupo de las notas", async () => {
+    const nota = "<gCamNCDE><iMotEmi>2</iMotEmi><dDesMotEmi>Devolución</dDesMotEmi></gCamNCDE>";
+    expect((await send({ beforeSign: (xml) => xml.replace("</gCamFE>", `</gCamFE>${nota}`) })).code).toBe("1451");
+  });
+
+  it("1452 si la descripción del motivo no corresponde al código", async () => {
+    const cdc = await invoice();
+    const result = await note(cdc, { beforeSign: (xml) => xml.replace("<dDesMotEmi>Devolución</dDesMotEmi>", "<dDesMotEmi>Descuento</dDesMotEmi>") });
+    expect(result.code).toBe("1452");
+  });
+
+  it("2400 si la nota de crédito no trae documento asociado", async () => {
+    expect((await note(undefined)).code).toBe("2400");
+  });
+
+  it("2414 si el asociado no es una factura", async () => {
+    const credit = await note(await invoice());
+    expect(credit.code).toBe("0260");
+    expect((await note(credit.cdc, { numero: "0000002" })).code).toBe("2414");
+    const remision = printed("<iTipoDocAso>4</iTipoDocAso><dDTipoDocAso>Nota de remisión</dDTipoDocAso>");
+    expect((await note(undefined, { numero: "0000002", beforeSign: withGroups(remision) })).code).toBe("2414");
+  });
+
+  it("2415 si trae más de un documento asociado", async () => {
+    const first = await invoice();
+    const second = await invoice({ numero: "0000002" });
+    expect((await note(undefined, { beforeSign: withGroups(electronic(first), electronic(second)) })).code).toBe("2415");
+  });
+
+  it("2434 si el asociado es una constancia", async () => {
+    const constancia = "<gCamDEAsoc><iTipDocAso>3</iTipDocAso><dDesTipDocAso>Constancia Electrónica</dDesTipDocAso></gCamDEAsoc>";
+    expect((await note(undefined, { beforeSign: withGroups(constancia) })).code).toBe("2434");
+  });
+
+  it("2401 si la descripción del tipo de asociado no corresponde", async () => {
+    const cdc = await invoice();
+    const group = electronic(cdc).replace("<dDesTipDocAso>Electrónico</dDesTipDocAso>", "<dDesTipDocAso>Impreso</dDesTipDocAso>");
+    expect((await note(undefined, { beforeSign: withGroups(group) })).code).toBe("2401");
+  });
+
+  it("2402 si el asociado electrónico no trae el CDC, y 2418 si un impreso lo trae", async () => {
+    const cdc = await invoice();
+    const withoutCdc = "<gCamDEAsoc><iTipDocAso>1</iTipDocAso><dDesTipDocAso>Electrónico</dDesTipDocAso></gCamDEAsoc>";
+    expect((await note(undefined, { beforeSign: withGroups(withoutCdc) })).code).toBe("2402");
+    expect((await note(undefined, { beforeSign: withGroups(printed(`<dCdCDERef>${cdc}</dCdCDERef>`)) })).code).toBe("2418");
+  });
+
+  it("2403 si la factura no está aprobada", async () => {
+    expect((await note(buildDocument(identity).cdc)).code).toBe("2403");
+  });
+
+  it("2404 si la factura está cancelada", async () => {
+    const cdc = await invoice();
+    const cancel = await sandbox.post(PATHS.evento, eventoRequest(buildCancelEvent(identity, cdc)));
+    expect(field(cancel.body, "dCodRes")).toBe("0600");
+    expect((await note(cdc)).code).toBe("2404");
+  });
+
+  it("2417 si las notas de crédito superan la factura; una nota cancelada deja de contar", async () => {
+    const cdc = await invoice();
+    const first = await note(cdc, { total: "60000" });
+    expect(first.code).toBe("0260");
+    expect((await note(cdc, { numero: "0000002", total: "50000" })).code).toBe("0260");
+    expect((await note(cdc, { numero: "0000003", total: "10000" })).code).toBe("2417");
+    const cancel = await sandbox.post(PATHS.evento, eventoRequest(buildCancelEvent(identity, first.cdc)));
+    expect(field(cancel.body, "dCodRes")).toBe("0600");
+    expect((await note(cdc, { numero: "0000003", total: "60000" })).code).toBe("0260");
+  });
+
+  it("2438 si la nota no está en la moneda de la factura", async () => {
+    const cdc = await invoice();
+    const dollars = (xml: string): string =>
+      xml
+        .replace("<cMoneOpe>PYG</cMoneOpe><dDesMoneOpe>Guarani</dDesMoneOpe>", "<cMoneOpe>USD</cMoneOpe><dDesMoneOpe>US Dollar</dDesMoneOpe><dCondTiCam>1</dCondTiCam><dTiCam>7000</dTiCam>")
+        .replace("</gTotSub>", "<dTotalGs>770000000</dTotalGs></gTotSub>");
+    expect((await note(cdc, { beforeSign: dollars })).code).toBe("2438");
+  });
+
+  it("2439 si la factura es de otro emisor", async () => {
+    const cdc = await invoice({ ruc: "80000003" });
+    expect((await note(cdc)).code).toBe("2439");
+  });
+
+  it("acepta la factura de un RUC fusionado (NT 23)", async () => {
+    const cdc = await invoice({ ruc: "80000003" });
+    expect((await note(undefined, { beforeSign: withGroups(electronic(cdc, "<dRucFus>80000003</dRucFus>")) })).code).toBe("0260");
+  });
+
+  it("2443 si el RUC fusionado no es el emisor de la factura (NT 23)", async () => {
+    const cdc = await invoice();
+    expect((await note(undefined, { beforeSign: withGroups(electronic(cdc, "<dRucFus>80000003</dRucFus>")) })).code).toBe("2443");
+  });
+
+  it("2444 si una factura informa RUC fusionado (NT 23)", async () => {
+    const remision = printed("<iTipoDocAso>4</iTipoDocAso><dDTipoDocAso>Nota de remisión</dDTipoDocAso><dRucFus>80000003</dRucFus>");
+    expect((await send({ beforeSign: withGroups(remision) })).code).toBe("2444");
+  });
+
+  it("2441 si la nota va a otro receptor que la factura (NT 10)", async () => {
+    const cdc = await invoice();
+    const receiverXml =
+      `<gDatRec><iNatRec>1</iNatRec><iTiOpe>1</iTiOpe><cPaisRec>PRY</cPaisRec><dDesPaisRe>Paraguay</dDesPaisRe><iTiContRec>2</iTiContRec>` +
+      `<dRucRec>80000003</dRucRec><dDVRec>${modulo11("80000003")}</dDVRec><dNomRec>OTRO CLIENTE S.A.</dNomRec></gDatRec>`;
+    expect((await note(cdc, { receiverXml, qrReceptor: "dRucRec=80000003" })).code).toBe("2441");
+  });
+
+  it.each([
+    ["2419", "<dNTimDI>12345678</dNTimDI>"],
+    ["2420", "<dEstDocAso>001</dEstDocAso>"],
+    ["2421", "<dPExpDocAso>001</dPExpDocAso>"],
+    ["2422", "<dNumDocAso>0000001</dNumDocAso>"],
+    ["2423", "<iTipoDocAso>1</iTipoDocAso><dDTipoDocAso>Factura</dDTipoDocAso>"],
+  ])("%s si el asociado electrónico trae un campo del impreso", async (code, extra) => {
+    const cdc = await invoice();
+    expect((await note(undefined, { beforeSign: withGroups(electronic(cdc, extra)) })).code).toBe(code);
   });
 });
 

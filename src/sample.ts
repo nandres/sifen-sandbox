@@ -12,6 +12,11 @@ import { SIFEN_NS } from "./xml.js";
 
 const DEFAULT_CSC = "ABCD0000000000000000000000000000";
 const TEST_LEGEND = "DOCUMENTO ELECTRÓNICO SIN VALOR COMERCIAL NI FISCAL - GENERADO EN AMBIENTE DE PRUEBA";
+const DESCRIPCION_TIPO: Readonly<Record<string, string>> = {
+  "1": "Factura electrónica",
+  "5": "Nota de crédito electrónica",
+  "6": "Nota de débito electrónica",
+};
 
 export interface Identity {
   keyPem: string;
@@ -59,6 +64,8 @@ export interface DocumentOptions {
   qrTotalIva?: string;
   /** Usa la leyenda que pide la Guía de Pruebas en el nombre del emisor y el primer ítem. */
   legend?: boolean;
+  /** CDC de la factura asociada; va como documento asociado electrónico. */
+  asociado?: string;
   /** Sustituye el CDC calculado. */
   cdc?: string;
   /** Altera el XML antes de firmarlo. */
@@ -71,7 +78,10 @@ function clean(value: number): string {
   return value.toFixed(8).replace(/\.?0+$/, "");
 }
 
-/** Factura electrónica mínima, en el orden de DE_v150.xsd, firmada y con su QR. */
+/**
+ * Factura electrónica mínima, en el orden de DE_v150.xsd, firmada y con su QR. Con el tipo 5 o 6 arma
+ * una nota de crédito o de débito por devolución: sin tipo de transacción ni condición de la operación.
+ */
 export function buildDocument(identity: Identity, options: DocumentOptions): { xml: string; cdc: string } {
   const ruc = options.ruc ?? "80000001";
   const dv = options.dv ?? String(modulo11(ruc));
@@ -106,25 +116,33 @@ export function buildDocument(identity: Identity, options: DocumentOptions): { x
   const totalVat = String(Math.round(vat));
   const totalBase = String(Math.round(base));
   const declared = options.declaredTotal ?? total;
+  const nota = tipo === "5" || tipo === "6";
+  const transaccion = nota ? "" : `<iTipTra>1</iTipTra><dDesTipTra>Venta de mercadería</dDesTipTra>`;
+  const especificos = nota
+    ? `<gCamNCDE><iMotEmi>2</iMotEmi><dDesMotEmi>Devolución</dDesMotEmi></gCamNCDE>`
+    : `<gCamFE><iIndPres>1</iIndPres><dDesIndPres>Operación presencial</dDesIndPres></gCamFE>` +
+      `<gCamCond><iCondOpe>1</iCondOpe><dDCondOpe>Contado</dDCondOpe><gPaConEIni><iTiPago>1</iTiPago><dDesTiPag>Efectivo</dDesTiPag><dMonTiPag>${total}</dMonTiPag><cMoneTiPag>PYG</cMoneTiPag><dDMoneTiPag>Guarani</dDMoneTiPag></gPaConEIni></gCamCond>`;
+  const asociado = options.asociado
+    ? `<gCamDEAsoc><iTipDocAso>1</iTipDocAso><dDesTipDocAso>Electrónico</dDesTipDocAso><dCdCDERef>${options.asociado}</dCdCDERef></gCamDEAsoc>`
+    : "";
 
   const unsignedDe =
     `<DE Id="${cdc}"><dDVId>${cdc[43]}</dDVId><dFecFirma>${options.signedAt ?? emitted}</dFecFirma><dSisFact>1</dSisFact>` +
     `<gOpeDE><iTipEmi>${tipoEmision}</iTipEmi><dDesTipEmi>${options.descTipoEmision ?? (tipoEmision === "2" ? "Contingencia" : "Normal")}</dDesTipEmi><dCodSeg>${codSeg}</dCodSeg></gOpeDE>` +
-    `<gTimb><iTiDE>${tipo}</iTiDE><dDesTiDE>${options.descTipo ?? "Factura electrónica"}</dDesTiDE><dNumTim>${options.timbrado ?? "12345678"}</dNumTim><dEst>001</dEst><dPunExp>001</dPunExp><dNumDoc>${numero}</dNumDoc><dFeIniT>${options.timbradoStart ?? "2024-01-01"}</dFeIniT></gTimb>` +
+    `<gTimb><iTiDE>${tipo}</iTiDE><dDesTiDE>${options.descTipo ?? DESCRIPCION_TIPO[tipo] ?? "Factura electrónica"}</dDesTiDE><dNumTim>${options.timbrado ?? "12345678"}</dNumTim><dEst>001</dEst><dPunExp>001</dPunExp><dNumDoc>${numero}</dNumDoc><dFeIniT>${options.timbradoStart ?? "2024-01-01"}</dFeIniT></gTimb>` +
     `<gDatGralOpe><dFeEmiDE>${emitted}</dFeEmiDE>` +
-    `<gOpeCom><iTipTra>1</iTipTra><dDesTipTra>Venta de mercadería</dDesTipTra><iTImp>1</iTImp><dDesTImp>IVA</dDesTImp><cMoneOpe>PYG</cMoneOpe><dDesMoneOpe>Guarani</dDesMoneOpe></gOpeCom>` +
+    `<gOpeCom>${transaccion}<iTImp>1</iTImp><dDesTImp>IVA</dDesTImp><cMoneOpe>PYG</cMoneOpe><dDesMoneOpe>Guarani</dDesMoneOpe></gOpeCom>` +
     `<gEmis><dRucEm>${ruc}</dRucEm><dDVEmi>${dv}</dDVEmi><iTipCont>2</iTipCont><dNomEmi>${emisor}</dNomEmi><dDirEmi>CALLE PRUEBA 123</dDirEmi><dNumCas>123</dNumCas><cDepEmi>1</cDepEmi><dDesDepEmi>CAPITAL</dDesDepEmi><cCiuEmi>1</cCiuEmi><dDesCiuEmi>ASUNCION (DISTRITO)</dDesCiuEmi><dTelEmi>021000000</dTelEmi><dEmailE>prueba@example.com</dEmailE>` +
     `<gActEco><cActEco>62010</cActEco><dDesActEco>DESARROLLO DE SOFTWARE</dDesActEco></gActEco></gEmis>` +
     (options.receiverXml ??
       `<gDatRec><iNatRec>1</iNatRec><iTiOpe>1</iTiOpe><cPaisRec>PRY</cPaisRec><dDesPaisRe>Paraguay</dDesPaisRe><iTiContRec>2</iTiContRec><dRucRec>80000002</dRucRec><dDVRec>${modulo11("80000002")}</dDVRec><dNomRec>CLIENTE DE PRUEBA S.A.</dNomRec></gDatRec>`) +
     `</gDatGralOpe>` +
-    `<gDtipDE><gCamFE><iIndPres>1</iIndPres><dDesIndPres>Operación presencial</dDesIndPres></gCamFE>` +
-    `<gCamCond><iCondOpe>1</iCondOpe><dDCondOpe>Contado</dDCondOpe><gPaConEIni><iTiPago>1</iTiPago><dDesTiPag>Efectivo</dDesTiPag><dMonTiPag>${total}</dMonTiPag><cMoneTiPag>PYG</cMoneTiPag><dDMoneTiPag>Guarani</dDMoneTiPag></gPaConEIni></gCamCond>` +
+    `<gDtipDE>${especificos}` +
     `<gCamItem><dCodInt>A1</dCodInt><dDesProSer>${producto}</dDesProSer><cUniMed>77</cUniMed><dDesUniMed>UNI</dDesUniMed><dCantProSer>1</dCantProSer>` +
     `<gValorItem><dPUniProSer>${total}</dPUniProSer><dTotBruOpeItem>${total}</dTotBruOpeItem><gValorRestaItem><dDescItem>0</dDescItem><dDescGloItem>0</dDescGloItem><dAntPreUniIt>0</dAntPreUniIt><dAntGloPreUniIt>0</dAntGloPreUniIt><dTotOpeItem>${total}</dTotOpeItem></gValorRestaItem></gValorItem>` +
     `<gCamIVA><iAfecIVA>1</iAfecIVA><dDesAfecIVA>Gravado IVA</dDesAfecIVA><dPropIVA>100</dPropIVA><dTasaIVA>10</dTasaIVA><dBasGravIVA>${itemBase}</dBasGravIVA><dLiqIVAItem>${itemVat}</dLiqIVAItem><dBasExe>0</dBasExe></gCamIVA></gCamItem></gDtipDE>` +
     `<gTotSub><dSubExe>0</dSubExe><dSubExo>0</dSubExo><dSub5>0</dSub5><dSub10>${total}</dSub10><dTotOpe>${total}</dTotOpe><dTotDesc>0</dTotDesc><dTotDescGlotem>0</dTotDescGlotem><dTotAntItem>0</dTotAntItem><dTotAnt>0</dTotAnt><dPorcDescTotal>0</dPorcDescTotal><dDescTotal>0</dDescTotal><dAnticipo>0</dAnticipo><dRedon>0</dRedon><dTotGralOpe>${declared}</dTotGralOpe><dIVA5>0</dIVA5><dIVA10>${totalVat}</dIVA10><dLiqTotIVA5>0</dLiqTotIVA5><dLiqTotIVA10>0</dLiqTotIVA10><dTotIVA>${totalVat}</dTotIVA><dBaseGrav5>0</dBaseGrav5><dBaseGrav10>${totalBase}</dBaseGrav10><dTBasGraIVA>${totalBase}</dTBasGraIVA></gTotSub>` +
-    `</DE>`;
+    `${asociado}</DE>`;
 
   let unsigned = `<rDE xmlns="${SIFEN_NS}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="${SIFEN_NS} siRecepDE_v150.xsd"><dVerFor>150</dVerFor>${unsignedDe}</rDE>`;
   if (options.beforeSign) unsigned = options.beforeSign(unsigned);
@@ -191,6 +209,23 @@ export interface Scenario {
 
 const RECIBE = "/de/ws/sync/recibe.wsdl";
 
+/** CDC de una factura que los ejemplos nunca envían: su número está fuera de la secuencia. */
+function facturaNoEnviada(): string {
+  const body = cdcBody({
+    iTiDE: "1",
+    dRucEm: "80000001",
+    dDVEmi: String(modulo11("80000001")),
+    dEst: "001",
+    dPunExp: "001",
+    dNumDoc: "9999999",
+    iTipCont: "2",
+    fecha: "20260101",
+    iTipEmi: "1",
+    dCodSeg: "999999999",
+  });
+  return `${body}${modulo11(body)}`;
+}
+
 export const SCENARIOS: readonly Scenario[] = [
   { name: "factura-valida", description: "Factura correcta", path: RECIBE, expected: "0260" },
   {
@@ -205,6 +240,13 @@ export const SCENARIOS: readonly Scenario[] = [
   { name: "qr-produccion", description: "QR que apunta a la consulta de producción", path: RECIBE, expected: "2502", options: { qrBase: "https://ekuatia.set.gov.py/consultas/qr?" } },
   { name: "ruc-incorrecto", description: "Dígito verificador del RUC equivocado", path: RECIBE, expected: "1253", options: { dv: "9" } },
   { name: "contingencia", description: "Emisión en contingencia, todavía no habilitada", path: RECIBE, expected: "1050", options: { tipoEmision: "2" } },
+  {
+    name: "nota-credito-sin-factura",
+    description: "Nota de crédito asociada a una factura que el SIFEN no aprobó",
+    path: RECIBE,
+    expected: "2403",
+    options: { tipo: "5", asociado: facturaNoEnviada() },
+  },
   { name: "lote-valido", description: "Lote de 3 facturas correctas", path: "/de/ws/async/recibe-lote.wsdl", expected: "0300", lot: true },
 ];
 

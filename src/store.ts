@@ -18,6 +18,19 @@ export interface TimbradoEntry {
   activo: boolean;
 }
 
+/** Una numeración: cada tipo de documento numera aparte dentro del timbrado, el establecimiento, el punto y la serie. */
+export interface Numbering {
+  tipo: string;
+  timbrado: string;
+  establecimiento: string;
+  punto: string;
+  /** Vacía si el timbrado no usa serie. */
+  serie: string;
+}
+
+export const sameNumbering = (a: Numbering, b: Numbering): boolean =>
+  a.tipo === b.tipo && a.timbrado === b.timbrado && a.establecimiento === b.establecimiento && a.punto === b.punto && a.serie === b.serie;
+
 export interface StoredDocument {
   cdc: string;
   xml: string;
@@ -26,8 +39,27 @@ export interface StoredDocument {
   status: string;
   ruc: string;
   tipo: string;
+  numeracion: Numbering;
+  numero: number;
+  /** cMoneOpe. */
+  moneda: string;
+  /** dTotGralOpe, tal como llegó. */
+  total: string;
+  /** "RUC …" si el receptor es contribuyente; si no, su documento de identidad. */
+  receptor: string;
+  /** CDC de los documentos electrónicos asociados (gCamDEAsoc). */
+  asociados: string[];
   approvedAt: number;
   cancelled: boolean;
+}
+
+/** Un rango inutilizado con el evento de inutilización (MT §11.1.1). */
+export interface DisabledRange extends Numbering {
+  desde: number;
+  hasta: number;
+  motivo: string;
+  protAut: string;
+  at: number;
 }
 
 export interface LotItem {
@@ -89,6 +121,7 @@ export class Store {
   blocks = new Map<string, RucBlock>();
   rucs = new Map<string, RucEntry>();
   timbrados = new Map<string, TimbradoEntry>();
+  disabled: DisabledRange[] = [];
   faults: Fault[] = [];
   log: RequestLogEntry[] = [];
   private fixedNow: number | undefined;
@@ -104,6 +137,7 @@ export class Store {
     this.blocks.clear();
     this.rucs.clear();
     this.timbrados.clear();
+    this.disabled = [];
     this.faults = [];
     this.log = [];
     this.fixedNow = undefined;
@@ -164,6 +198,12 @@ export class Store {
   activeBlock(ruc: string): RucBlock | undefined {
     const entry = this.blocks.get(ruc);
     return entry && entry.until > this.now() ? entry : undefined;
+  }
+
+  /** El primer rango inutilizado de esa numeración que se cruza con desde-hasta. */
+  disabledOverlap(numbering: Numbering, desde: number, hasta: number): DisabledRange | undefined {
+    if (desde > hasta) return undefined;
+    return this.disabled.find((range) => sameNumbering(range, numbering) && range.desde <= hasta && desde <= range.hasta);
   }
 
   addFault(fault: Omit<Fault, "id">): Fault {

@@ -4,8 +4,8 @@ import { cdcBody, isCdcCheckDigitValid, isCdcShape, modulo11 } from "./identifie
 import { checkQr } from "./qr.js";
 import { hit, type RuleHit } from "./rules.js";
 import { verifySignature } from "./signature.js";
-import { checkAmounts } from "./totals.js";
-import type { Store } from "./store.js";
+import { checkAmounts, fixed, show } from "./totals.js";
+import type { Numbering, Store } from "./store.js";
 import { HOUR, parseLocal } from "./time.js";
 import { DSIG_NS, MalformedXmlError, SIFEN_NS, XSI_NS, descendant, descendants, parseXml, text } from "./xml.js";
 import { SCHEMA_DE, type SchemaSet } from "./xsd.js";
@@ -40,6 +40,36 @@ const TIPOS_DE: Readonly<Record<string, string>> = {
   "8": "Comprobante de retención electrónico",
 };
 const TIPOS_EMISION: Readonly<Record<string, string>> = { "1": "Normal", "2": "Contingencia" };
+const MOTIVOS_NOTA: Readonly<Record<string, string>> = {
+  "1": "Devolución y Ajuste de precios",
+  "2": "Devolución",
+  "3": "Descuento",
+  "4": "Bonificación",
+  "5": "Crédito incobrable",
+  "6": "Recupero de costo",
+  "7": "Recupero de gasto",
+  "8": "Ajuste de precio",
+};
+const TIPOS_ASOCIADO: Readonly<Record<string, string>> = { "1": "Electrónico", "2": "Impreso", "3": "Constancia Electrónica" };
+/**
+ * Qué se puede asociar a cada tipo de documento (MT §12.4 H001a): el tipo con que empieza el CDC si el
+ * asociado es electrónico, o el tipo de documento impreso (H009). A una factura, una nota de remisión o
+ * una factura de anticipo; a las notas de crédito, de débito y de remisión, solo una factura.
+ */
+const ASOCIABLES: Readonly<Record<string, { cdc: readonly string[]; impreso: readonly string[] }>> = {
+  "1": { cdc: ["07", "01"], impreso: ["4", "1"] },
+  "5": { cdc: ["01"], impreso: ["1"] },
+  "6": { cdc: ["01"], impreso: ["1"] },
+  "7": { cdc: ["01"], impreso: ["1"] },
+};
+/** Campos del documento impreso que no van en un asociado electrónico o en una constancia (MT §12.4 H005a a H009a). */
+const SOLO_IMPRESO: readonly (readonly [string, string])[] = [
+  ["dNTimDI", "2419"],
+  ["dEstDocAso", "2420"],
+  ["dPExpDocAso", "2421"],
+  ["dNumDocAso", "2422"],
+  ["iTipoDocAso", "2423"],
+];
 const TEST_LEGEND = "DOCUMENTO ELECTRÓNICO SIN VALOR COMERCIAL NI FISCAL - GENERADO EN AMBIENTE DE PRUEBA";
 const SYSTEM_LAUNCH = Date.parse("2018-11-22T00:00:00-03:00");
 
@@ -140,6 +170,130 @@ export function timbradoKey(de: Element): string {
   return ["iTiDE", "dNumTim", "dNumDoc", "iTipEmi", "dEst", "dPunExp", "dSerieNum"].map((name) => text(de, name) ?? "").join("|");
 }
 
+/** La numeración de un DE o de un evento de inutilización: los dos usan los mismos nombres de campo. */
+export function numberingOf(root: Element): Numbering {
+  return {
+    tipo: text(root, "iTiDE") ?? "",
+    timbrado: text(root, "dNumTim") ?? "",
+    establecimiento: text(root, "dEst") ?? "",
+    punto: text(root, "dPunExp") ?? "",
+    serie: text(root, "dSerieNum") ?? "",
+  };
+}
+
+/** Quién recibe el documento: el RUC si es contribuyente; si no, su documento de identidad. */
+function receiverOf(de: Element): string {
+  const receiver = descendant(de, "gDatRec");
+  if (!receiver) return "";
+  if (text(receiver, "iNatRec") === "1") return `RUC ${text(receiver, "dRucRec") ?? ""}`;
+  return `documento tipo ${text(receiver, "iTipIDRec") ?? ""} n.º ${text(receiver, "dNumIDRec") ?? ""}`;
+}
+
+/** E5: el grupo de la nota de crédito o de débito va en esos dos tipos y en ningún otro (MT §12.4 E400 a E402). */
+function checkCreditNote(de: Element, tipo: string): RuleHit | undefined {
+  const group = descendant(de, "gCamNCDE");
+  const nota = tipo === "5" || tipo === "6";
+  if (nota && !group) return hit("1450");
+  if (!group) return undefined;
+  if (!nota) return hit("1451");
+  const motivo = text(group, "iMotEmi") ?? "";
+  const expected = MOTIVOS_NOTA[motivo];
+  return text(group, "dDesMotEmi") === expected ? undefined : hit("1452", `Para ${motivo} es "${expected ?? ""}"`);
+}
+
+/**
+ * Grupo H, en el orden del manual. Del documento asociado electrónico se valida todo lo que tiene
+ * código; de los impresos y las constancias, solo su tipo y los campos que no les corresponden.
+ */
+function checkAssociated(de: Element, tipo: string, store: Store): RuleHit | undefined {
+  const groups = descendants(de, "gCamDEAsoc");
+  if (groups.length === 0) return ["4", "5", "6", "8"].includes(tipo) ? hit("2400") : undefined;
+  for (const group of groups) {
+    const kind = wrongKind(tipo, group);
+    if (kind) return kind;
+  }
+  if (groups.length > 1 && ["4", "5", "6"].includes(tipo)) {
+    return hit("2415", `Llegaron ${groups.length}; este tipo de documento lleva uno solo`);
+  }
+  for (const group of groups) {
+    const problem = checkAssociatedGroup(de, tipo, group, store);
+    if (problem) return problem;
+  }
+  return undefined;
+}
+
+/** H001a: el tipo del asociado sale del comienzo del CDC o, si es impreso, del H009. */
+function wrongKind(tipo: string, group: Element): RuleHit | undefined {
+  const allowed = ASOCIABLES[tipo];
+  if (!allowed) return undefined;
+  const cdc = text(group, "dCdCDERef");
+  const printed = text(group, "iTipoDocAso");
+  switch (text(group, "iTipDocAso")) {
+    case "1":
+      if (!cdc || allowed.cdc.includes(cdc.slice(0, 2))) return undefined;
+      return hit("2414", `El CDC asociado empieza con ${cdc.slice(0, 2)}; para este tipo de documento va ${allowed.cdc.join(" o ")}`);
+    case "2":
+      if (!printed || allowed.impreso.includes(printed)) return undefined;
+      return hit("2414", `El documento impreso es de tipo ${printed}; para este tipo de documento va ${allowed.impreso.join(" o ")}`);
+    default:
+      return undefined;
+  }
+}
+
+function checkAssociatedGroup(de: Element, tipo: string, group: Element, store: Store): RuleHit | undefined {
+  const kind = text(group, "iTipDocAso") ?? "";
+  const cdc = text(group, "dCdCDERef");
+  if (tipo === "4" && kind !== "3") return hit("2416", "La autofactura se asocia a una constancia electrónica");
+  if (["1", "5", "6", "7"].includes(tipo) && kind === "3") return hit("2434", "Este tipo de documento no se asocia a una constancia");
+  if (text(group, "dDesTipDocAso") !== TIPOS_ASOCIADO[kind]) return hit("2401", `Para ${kind} es "${TIPOS_ASOCIADO[kind] ?? ""}"`);
+  if (kind === "1" && !cdc) return hit("2402");
+  if (kind !== "1" && cdc) return hit("2418", "El CDC va solo si el documento asociado es electrónico");
+  if (kind === "1" && cdc) {
+    const problem = checkAssociatedDocument(de, tipo, group, cdc, store);
+    if (problem) return problem;
+  }
+  if (kind !== "2") {
+    const extra = SOLO_IMPRESO.find(([name]) => text(group, name) !== undefined);
+    if (extra) return hit(extra[1], `${extra[0]} va solo si el documento asociado es impreso`);
+  }
+  const fusionado = text(group, "dRucFus");
+  if (fusionado && cdc) {
+    const issuer = store.documents.get(cdc)?.ruc;
+    if (issuer !== undefined && issuer !== fusionado) return hit("2443", `El CDC asociado es del RUC ${issuer}`);
+  }
+  if (fusionado && !["5", "6", "7"].includes(tipo)) return hit("2444", "dRucFus va solo en notas de crédito, de débito o de remisión");
+  return undefined;
+}
+
+/** H004a a H004h: el asociado electrónico tiene que estar aprobado en el simulador y corresponder a este documento. */
+function checkAssociatedDocument(de: Element, tipo: string, group: Element, cdc: string, store: Store): RuleHit | undefined {
+  const associated = store.documents.get(cdc);
+  if (!associated) return hit("2403", `El simulador no tiene aprobado el CDC ${cdc}`);
+  if (associated.cancelled) return hit("2404", `CDC ${cdc}`);
+  const invoice = associated.tipo === "1";
+  if (tipo === "5" && invoice) {
+    // Cuentan esta nota y las anteriores que siguen vigentes; una nota cancelada deja de restar.
+    const notes = [...store.documents.values()].filter((d) => d.tipo === "5" && !d.cancelled && d.asociados.includes(cdc));
+    const credited = notes.reduce((sum, note) => sum + fixed(note.total), fixed(text(de, "dTotGralOpe")));
+    if (credited > fixed(associated.total)) {
+      return hit("2417", `Con esta, las notas de crédito suman ${show(credited)} y la factura es de ${associated.total}`);
+    }
+  }
+  const currency = text(de, "cMoneOpe") ?? "";
+  if (["1", "5", "6"].includes(tipo) && invoice && associated.moneda !== currency) {
+    return hit("2438", `La factura asociada está en ${associated.moneda} y este documento en ${currency}`);
+  }
+  // NT 23: con una fusión, el asociado puede ser del RUC fusionado.
+  if (associated.ruc !== text(de, "dRucEm") && associated.ruc !== text(group, "dRucFus")) {
+    return hit("2439", `El CDC asociado es del RUC ${associated.ruc}`);
+  }
+  const receiver = receiverOf(de);
+  if (associated.receptor !== receiver) {
+    return hit("2441", `El documento asociado es para ${associated.receptor}; este, para ${receiver}`);
+  }
+  return undefined;
+}
+
 /** Valida un rDE en el orden del manual y registra el documento si queda aprobado. */
 export async function validateDocument(rde: string, ctx: ValidationContext, options: { sync: boolean }): Promise<DocumentOutcome> {
   const form = checkForm(rde);
@@ -205,6 +359,12 @@ export async function validateDocument(rde: string, ctx: ValidationContext, opti
   const key = timbradoKey(de);
   const duplicateOf = store.timbradoKeys.get(key);
   if (duplicateOf) return rejected(hit("1002", `Coincide con el CDC ${duplicateOf}`), cdc, digest);
+  const numeracion = numberingOf(de);
+  const numero = Number(text(de, "dNumDoc") ?? "");
+  const disabled = store.disabledOverlap(numeracion, numero, numero);
+  if (disabled) {
+    return rejected(hit("1109", `El número ${numero} está en el rango inutilizado del ${disabled.desde} al ${disabled.hasta}`), cdc, digest);
+  }
 
   const now = store.now();
   const signed = parseLocal(text(de, "dFecFirma"));
@@ -218,9 +378,13 @@ export async function validateDocument(rde: string, ctx: ValidationContext, opti
   if (operation) return rejected(operation, cdc, digest);
   const timbrado = checkTimbrado(de, ctx);
   if (timbrado) return rejected(timbrado, cdc, digest);
+  const creditNote = checkCreditNote(de, tipo);
+  if (creditNote) return rejected(creditNote, cdc, digest);
 
   const amounts = checkAmounts(de);
   if (amounts) return rejected(amounts, cdc, digest);
+  const associated = checkAssociated(de, tipo, store);
+  if (associated) return rejected(associated, cdc, digest);
 
   if (certificate && signed !== undefined && (signed < certificate.validFrom || signed > certificate.validTo)) {
     return rejected(hit("2450", "Certificado expirado o todavía no vigente a la fecha de la firma"), cdc, digest);
@@ -263,6 +427,12 @@ export async function validateDocument(rde: string, ctx: ValidationContext, opti
     status,
     ruc: text(de, "dRucEm") ?? "",
     tipo,
+    numeracion,
+    numero,
+    moneda: text(de, "cMoneOpe") ?? "",
+    total: text(de, "dTotGralOpe") ?? "0",
+    receptor: receiverOf(de),
+    asociados: descendants(de, "gCamDEAsoc").flatMap((group) => text(group, "dCdCDERef") ?? []),
     approvedAt: now,
     cancelled: false,
   });

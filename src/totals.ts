@@ -14,7 +14,7 @@ const TOLERANCE = SCALE / 2n;
 /** MT §12.4 EA003a y EA004: «puede haber una variación de 0.8». */
 const PERCENT_TOLERANCE = (SCALE * 8n) / 10n;
 
-function fixed(value: string | undefined): bigint {
+export function fixed(value: string | undefined): bigint {
   if (!value) return ZERO;
   const match = /^(-?)(\d+)(?:\.(\d{1,8}))?$/.exec(value.trim());
   if (!match) return ZERO;
@@ -28,7 +28,7 @@ const divide = (a: bigint, b: bigint): bigint => (b === ZERO ? ZERO : (a * SCALE
 const abs = (value: bigint): bigint => (value < ZERO ? -value : value);
 const within = (a: bigint, b: bigint, tolerance = TOLERANCE): boolean => abs(a - b) <= tolerance;
 
-function show(value: bigint): string {
+export function show(value: bigint): string {
   const sign = value < ZERO ? "-" : "";
   const units = abs(value);
   const decimals = String(units % SCALE).padStart(8, "0").replace(/0+$/, "");

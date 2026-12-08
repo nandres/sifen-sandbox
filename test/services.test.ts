@@ -3,10 +3,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { SchemaSet } from "../src/xsd.js";
 import {
+  NOW,
   NOW_ISO,
+  NS,
   PATHS,
   XSD_DIR,
   buildCancelEvent,
+  buildDisableEvent,
   buildDocument,
   consultaLotePorCdcRequest,
   consultaLoteRequest,
@@ -19,7 +22,9 @@ import {
   fields,
   loteRequest,
   recibeRequest,
+  signElement,
   start,
+  type DisableOptions,
   type Identity,
   type Running,
 } from "./helpers.js";
@@ -310,6 +315,91 @@ describe("siRecepEvento: cancelación", () => {
     const cdc = await approve();
     sandbox.sandbox.store.setClock("2026-11-08T10:00:00-03:00");
     expect((await cancel(cdc, "2026-11-07T10:00:00")).code).toBe("0600");
+  });
+});
+
+describe("siRecepEvento: inutilización", () => {
+  const disable = async (options: DisableOptions, signer = identity, target = sandbox) => {
+    const response = await target.post(PATHS.evento, eventoRequest(buildDisableEvent(signer, options)));
+    return { body: response.body, code: field(response.body, "dCodRes"), status: field(response.body, "dEstRes") };
+  };
+
+  it("0600, la respuesta cumple el esquema y el rango queda registrado", async () => {
+    const { code, status, body } = await disable({ desde: 1, hasta: 10 });
+    expect(code).toBe("0600");
+    expect(status).toBe("Aprobado");
+    expect(field(body, "id")).toBe("2");
+    expect(field(body, "dProtAut")).toMatch(/^\d{10}$/);
+    expect((await schemas.validate("WS_SiRecepEvento_v150.xsd", inner(body, "rRetEnviEventoDe"))).errors).toEqual([]);
+    const { json } = await sandbox.control("/inutilizaciones");
+    expect(json).toMatchObject([{ tipo: "1", timbrado: "12345678", establecimiento: "001", punto: "001", serie: "", desde: 1, hasta: 10 }]);
+  });
+
+  it("acepta un solo número", async () => {
+    expect((await disable({ desde: 7, hasta: 7 })).code).toBe("0600");
+  });
+
+  it("1109 si después llega un documento con un número inutilizado", async () => {
+    await disable({ desde: 5, hasta: 10 });
+    const inside = await sandbox.post(PATHS.recibe, recibeRequest(buildDocument(identity, { numero: "0000005" }).xml));
+    expect(field(inside.body, "dCodRes")).toBe("1109");
+    await approve("0000011");
+  });
+
+  it("4065 si el rango tiene un documento aprobado; otra numeración no cuenta", async () => {
+    await approve("0000003");
+    expect((await disable({ desde: 1, hasta: 5 })).code).toBe("4065");
+    expect((await disable({ desde: 1, hasta: 5, tipo: "5" })).code).toBe("0600");
+    expect((await disable({ desde: 1, hasta: 5, serie: "AB" })).code).toBe("0600");
+  });
+
+  it("4066 si se cruza con un rango ya inutilizado", async () => {
+    await disable({ desde: 1, hasta: 10 });
+    expect((await disable({ desde: 10, hasta: 15 })).code).toBe("4066");
+    expect((await disable({ desde: 11, hasta: 15 })).code).toBe("0600");
+  });
+
+  it("4067 si el rango pasa de 1000 números", async () => {
+    expect((await disable({ desde: 1, hasta: 1001 })).code).toBe("4067");
+    expect((await disable({ desde: 1, hasta: 1000 })).code).toBe("0600");
+  });
+
+  it("4068 si el número final es menor que el inicial", async () => {
+    await disable({ desde: 1, hasta: 10 });
+    expect((await disable({ desde: 9, hasta: 2 })).code).toBe("4068");
+  });
+
+  it("4052 si el timbrado no está cargado", async () => {
+    await sandbox.control("/timbrado", { ruc: "80000001", numero: "12345678", activo: true });
+    expect((await disable({ desde: 1, hasta: 1, timbrado: "87654321" })).code).toBe("4052");
+    expect((await disable({ desde: 1, hasta: 1 })).code).toBe("0600");
+  });
+
+  it("4069 si el certificado no es del RUC del timbrado", async () => {
+    const strict = await start(0, { checkCertificateRuc: true });
+    try {
+      await strict.control("/timbrado", { ruc: "80000001", numero: "12345678", activo: true });
+      expect((await disable({ desde: 1, hasta: 1 }, identity, strict)).code).toBe("4069");
+      expect((await disable({ desde: 1, hasta: 1 }, createIdentity("80000001"), strict)).code).toBe("0600");
+    } finally {
+      await strict.close();
+    }
+  });
+
+  it("4071 si la firma es del futuro", async () => {
+    expect((await disable({ desde: 1, hasta: 1, signedAt: "2026-11-05T10:00:01" })).code).toBe("4071");
+  });
+});
+
+describe("siRecepEvento: eventos sin simular", () => {
+  it("responde 501 en vez de aprobarlos", async () => {
+    const cdc = await approve();
+    const unsigned =
+      `<rGesEve xmlns="${NS}"><rEve Id="3"><dFecFirma>${NOW}</dFecFirma><dVerFor>150</dVerFor>` +
+      `<gGroupTiEvt><rGeVeConf><Id>${cdc}</Id><iTipConf>1</iTipConf></rGeVeConf></gGroupTiEvt></rEve></rGesEve>`;
+    const response = await sandbox.post(PATHS.evento, eventoRequest(signElement(unsigned, "rEve", identity).signed));
+    expect(response.status).toBe(501);
+    expect(response.body).toContain("inutilización (rGeVeInu)");
   });
 });
 

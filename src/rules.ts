@@ -75,6 +75,7 @@ const list: Rule[] = [
   rule("1101", "Número de timbrado inválido", "R", "MT §12.4 C004"),
   rule("1103", "El número de timbrado no se encuentra vigente a la fecha de emisión del comprobante", "R", "MT §12.4 C004b"),
   rule("1104", "El número de timbrado informado no se encuentra en estado ACTIVO", "R", "MT §12.4 C004c"),
+  rule("1109", "Número de documento ha sido inutilizado anteriormente", "R", "MT §12.4 C007"),
   rule("1150", "La fecha y hora de emisión del DE informada es inválida por retraso", "R", "MT §12.4 D002 (720 horas)"),
   rule("1151", "La fecha y hora de emisión del DE informada es inválida por envío adelantado", "R", "MT §12.4 D002f (120 horas)"),
   rule("1156", "Fecha y hora de emisión del DE es anterior a la fecha de lanzamiento del sistema", "R", "MT §12.4 D002a"),
@@ -92,6 +93,10 @@ const list: Rule[] = [
   rule("1333", "Tipo de documento de identidad del receptor incorrecto para el tipo de operación", "R", "NT 23 D208f"),
   rule("1334", "El número de documento de identidad del receptor no es requerido", "R", "NT 23 D210b"),
   rule("1335", "El tipo de documento de identidad del receptor es requerido", "R", "NT 23 D208g"),
+  // Nota de crédito y de débito
+  rule("1450", "Para el tipo de documento electrónico seleccionado es obligatorio informar el grupo de campos que componen la Nota Crédito/Débito Electrónica NCE – NDE", "R", "MT §12.4 E400"),
+  rule("1451", "Para el tipo de documento electrónico seleccionado no se requiere informar el grupo de campos que componen la Nota Crédito/Débito Electrónica NCE – NDE", "R", "MT §12.4 E400a"),
+  rule("1452", "Descripción del motivo de emisión no corresponde al código", "R", "MT §12.4 E402"),
   // Cálculos de ítems, IVA y totales
   rule("1850", "Grupo de los campos que describen los precios, descuentos y valor total por ítem es obligatorio", "R", "MT §12.4 E720"),
   rule("1851", "Grupo de los campos que describen los precios, descuentos y valor total por ítem no requerido", "R", "MT §12.4 E720a"),
@@ -149,6 +154,30 @@ const list: Rule[] = [
   rule("2386", "Cálculo del total general de la operación en guaraníes incorrecto para la condición del tipo de cambio por ítem", "R", "MT §12.4 F023b"),
   rule("2387", "Cálculo del total anticipo global por ítem incorrecto", "R", "NT 1 F035"),
   rule("2388", "Cálculo del total anticipos de la operación incorrecto", "R", "NT 1 F012"),
+  // Documento asociado. El manual da 2416 también a "CDC no informado" y 2419 también a un CDC en
+  // un impreso: para esos casos se usan 2402 (H004) y 2418 (H004c), que dicen lo mismo.
+  rule("2400", "Documento asociado es obligatorio para el tipo de documento electrónico seleccionado", "R", "MT §12.4 H001, NT 23"),
+  rule("2401", "Descripción del tipo de documento asociado no corresponde al código", "R", "MT §12.4 H003"),
+  rule("2402", "Número de CDC del DTE referenciado no informado", "R", "MT §12.4 H004"),
+  rule("2403", "Número de CDC del DTE referenciado inexistente", "R", "MT §12.4 H004a"),
+  rule("2404", "El CDC informado corresponde a un DTE cancelado", "R", "MT §12.4 H004b"),
+  rule("2414", "No informar el grupo de documento asociado", "R", "MT §12.4 H001a"),
+  rule("2415", "Cantidad incorrecta de documento(s) asociado(s)", "R", "MT §12.4 H001b"),
+  rule("2416", "Tipo de documento asociado obligatorio para el tipo de documento electrónico", "R", "MT §12.4 H002"),
+  rule("2417", "Sumatoria de los documentos asociados supera el monto total del documento electrónico referenciado", "R", "MT §12.4 H004d"),
+  rule("2418", "Número de CDC no requerido para el tipo de documento asociado", "R", "MT §12.4 H004c"),
+  rule("2419", "Número de timbrado no requerido para el tipo de documento asociado", "R", "MT §12.4 H005a"),
+  rule("2420", "Código de establecimiento no requerido para el tipo de documento asociado", "R", "MT §12.4 H006a"),
+  rule("2421", "Código de punto de expedición no requerido para el tipo de documento asociado", "R", "MT §12.4 H007a"),
+  rule("2422", "Número del documento no requerido para el tipo de documento asociado", "R", "MT §12.4 H008a"),
+  rule("2423", "Tipo de documento impreso no requerido para el tipo de documento asociado", "R", "MT §12.4 H009a"),
+  rule("2434", "Tipo de documento asociado no requerido para el tipo de documento electrónico", "R", "MT §12.4 H002a"),
+  // Así está en el manual, con el "del para el".
+  rule("2438", "Moneda de la operación informada no coincidente con la moneda del para el documento asociado", "R", "MT §12.4 H004f"),
+  rule("2439", "El CDC asociado no corresponde al emisor del documento electrónico", "R", "NT 10 H004g, NT 23"),
+  rule("2441", "El CDC asociado no corresponde al receptor del documento electrónico", "R", "NT 10 H004h"),
+  rule("2443", "El RUC Fusionado no corresponde al emisor del CDC asociado", "R", "NT 23 H018"),
+  rule("2444", "El RUC Fusionado no requerido", "R", "NT 23 H018a"),
   rule("2450", "Certificado digital no vigente al momento de firma del DE", "R", "NT 16 I002"),
   rule("2500", "QR no es coincidente con el archivo XML", "R", "MT §12.4 J002"),
   rule("2501", "El hash del código QR incluido en la cadena de caracteres no corresponde al calculado", "R", "MT §12.4 J002a, §13.8.3, NT 10"),
@@ -161,6 +190,14 @@ const list: Rule[] = [
   rule("4008", "Fecha de firma digital del evento inválida", "R", "MT §11.6.1 GDE004"),
   rule("4009", "Plazo de solicitud de cancelación de una FE extemporáneo", "R", "MT §11.6.1 GDE004a (48 horas)"),
   rule("4010", "Plazo de solicitud de cancelación distinto a una FE es extemporáneo", "R", "MT §11.6.1 GDE004b (168 horas)"),
+  // Evento de inutilización
+  rule("4052", "Número de timbrado no corresponde al contribuyente", "R", "MT §11.6.2 GEI002a"),
+  rule("4065", "Existe DTE en el rango informado", "R", "MT §11.6.2 GEI005"),
+  rule("4066", "Existe número inutilizado en el rango solicitado", "R", "MT §11.6.2 GEI005a"),
+  rule("4067", "Cantidad de números en el rango es inválida", "R", "MT §11.6.2 GEI006 (hasta 1000 números)"),
+  rule("4068", "Número final de rango es inválido", "R", "MT §11.6.2 GEI006a"),
+  rule("4069", "Firmador no autorizado para realizar evento", "R", "MT §11.6.2 GDE008"),
+  rule("4071", "Fecha de firma digital del evento inválida", "R", "MT §11.6.2 GDE004"),
 ];
 
 export const RULES: Readonly<Record<string, Rule>> = Object.fromEntries(list.map((r) => [r.code, r]));
